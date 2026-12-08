@@ -13,6 +13,7 @@ import ccmpReplacementCheck from './features/ccmp/contextCheck/ccmpReplacement.m
 import ccmpReplacement from './features/ccmp/ccmpReplacementLigatures.mjs';
 import latinWordCheck from './features/latn/contextCheck/latinWord.mjs';
 import latinLigature from './features/latn/latinLigatures.mjs';
+import latinLocalization from './features/latn/latinLocalization.mjs';
 import thaiWordCheck from './features/thai/contextCheck/thaiWord.mjs';
 import thaiGlyphComposition from './features/thai/thaiGlyphComposition.mjs';
 import thaiLigatures from './features/thai/thaiLigatures.mjs';
@@ -115,12 +116,13 @@ Bidi.prototype.registerFeatures = function (script, tags) {
  * @param {Array} tagsList a list of features tags
  * @param {string} script a script tag
  * @param {Font} font opentype font instance
+ * @param {string} [language] a language system tag (e.g. 'CAT' for catalan)
  */
-Bidi.prototype.applyFeatures = function (font, features) {
+Bidi.prototype.applyFeatures = function (font, features, language) {
     if (!font) throw new Error(
         'No valid font was provided to apply features'
     );
-    if (!this.query) this.query = new FeatureQuery(font);
+    if (!this.query) this.query = new FeatureQuery(font, language);
     for (let f = 0; f < features.length; f++) {
         const feature = features[f];
         if (!this.query.supports({script: feature.script})) continue;
@@ -202,6 +204,20 @@ function applyLatinLigatures() {
     }
 }
 
+/**
+ * Apply latin localized forms of the selected language
+ * (e.g. the catalan ela geminada)
+ */
+function applyLatinLocalization() {
+    if (!this.hasFeatureEnabled('latn', 'locl')) return;
+    checkGlyphIndexStatus.call(this);
+    const ranges = this.tokenizer.getContextRanges('latinWord');
+    for(let i = 0; i < ranges.length; i++) {
+        const range = ranges[i];
+        latinLocalization.call(this, range);
+    }
+}
+
 function applyUnicodeVariationSequences() {
     const ranges = this.tokenizer.getContextRanges('unicodeVariationSequence');
     for(let i = 0; i < ranges.length; i++) {
@@ -247,6 +263,7 @@ Bidi.prototype.applyFeaturesToContexts = function () {
         applyArabicRequireLigatures.call(this);
     }
     if (this.checkContextReady('latinWord')) {
+        applyLatinLocalization.call(this);
         applyLatinLigatures.call(this);
     }
     if (this.checkContextReady('arabicSentence')) {

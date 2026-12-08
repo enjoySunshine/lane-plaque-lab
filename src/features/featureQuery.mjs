@@ -6,11 +6,25 @@ import { ContextParams } from '../tokenizer.mjs';
 import { isTashkeelArabicChar } from '../char.mjs';
 
 /**
+ * Normalize a language system tag.
+ * OpenType language system tags are 4 bytes long and padded with
+ * spaces (e.g. the catalan language system tag is 'CAT ').
+ * @param {string} [language] a language system tag
+ * @returns {string|undefined} the normalized tag, or undefined for the default language
+ */
+function normalizeLanguageTag(language) {
+    if (!language || language === 'dflt' || language === 'DFLT') return undefined;
+    return (language + '    ').slice(0, 4);
+}
+
+/**
  * Create feature query instance
  * @param {Font} font opentype font instance
+ * @param {string} [language] a language system tag (e.g. 'CAT' for catalan)
  */
-function FeatureQuery(font) {
+function FeatureQuery(font, language) {
     this.font = font;
+    this.language = normalizeLanguageTag(language);
     this.features = {};
 }
 
@@ -327,7 +341,11 @@ FeatureQuery.prototype.getDefaultScriptFeaturesIndexes = function () {
 };
 
 /**
- * Get feature indexes of a specific script
+ * Get feature indexes of a specific script.
+ * If a language was selected and the script provides a language
+ * system for it, the feature indexes of that language system are
+ * returned (e.g. 'locl' for catalan), otherwise the indexes of
+ * the script's default language system.
  * @param {string} scriptTag script tag
  */
 FeatureQuery.prototype.getScriptFeaturesIndexes = function(scriptTag) {
@@ -337,37 +355,44 @@ FeatureQuery.prototype.getScriptFeaturesIndexes = function(scriptTag) {
     const scripts = this.font.tables.gsub.scripts;
     for (let i = 0; i < scripts.length; i++) {
         const script = scripts[i];
-        if (script.tag === scriptTag && script.script.defaultLangSys) {
-            return script.script.defaultLangSys.featureIndexes;
-        } else {
-            let langSysRecords = script.langSysRecords;
-            if (langSysRecords) {
-                for (let j = 0; j < langSysRecords.length; j++) {
-                    const langSysRecord = langSysRecords[j];
-                    if (langSysRecord.tag === scriptTag) {
-                        let langSys = langSysRecord.langSys;
-                        return langSys.featureIndexes;
-                    }
+        if (script.tag !== scriptTag) continue;
+        if (this.language) {
+            const langSysRecords = (script.script && script.script.langSysRecords) || [];
+            for (let j = 0; j < langSysRecords.length; j++) {
+                const langSysRecord = langSysRecords[j];
+                if (langSysRecord.tag === this.language) {
+                    return langSysRecord.langSys.featureIndexes;
                 }
             }
+        }
+        if (script.script.defaultLangSys) {
+            return script.script.defaultLangSys.featureIndexes;
         }
     }
     return this.getDefaultScriptFeaturesIndexes();
 };
 
 /**
- * Map a feature tag to a gsub feature
- * @param {any} features gsub features
+ * Get the cache key of a script for the selected language
  * @param {string} scriptTag script tag
  */
-FeatureQuery.prototype.mapTagsToFeatures = function (features, scriptTag) {
+FeatureQuery.prototype.getScriptCacheKey = function(scriptTag) {
+    return this.language ? `${scriptTag}+${this.language}` : scriptTag;
+};
+
+/**
+ * Map a feature tag to a gsub feature
+ * @param {any} features gsub features
+ * @param {string} cacheKey script cache key
+ */
+FeatureQuery.prototype.mapTagsToFeatures = function (features, cacheKey) {
     let tags = {};
     for (let i = 0; i < features.length; i++) {
         const tag = features[i].tag;
         const feature = features[i].feature;
         tags[tag] = feature;
     }
-    this.features[scriptTag].tags = tags;
+    this.features[cacheKey].tags = tags;
 };
 
 /**
@@ -375,14 +400,15 @@ FeatureQuery.prototype.mapTagsToFeatures = function (features, scriptTag) {
  * @param {string} scriptTag script tag
  */
 FeatureQuery.prototype.getScriptFeatures = function (scriptTag) {
-    let features = this.features[scriptTag];
-    if (Object.prototype.hasOwnProperty.call(this.features, scriptTag)) return features;
+    const cacheKey = this.getScriptCacheKey(scriptTag);
+    let features = this.features[cacheKey];
+    if (Object.prototype.hasOwnProperty.call(this.features, cacheKey)) return features;
     const featuresIndexes = this.getScriptFeaturesIndexes(scriptTag);
     if (!featuresIndexes) return null;
     const gsub = this.font.tables.gsub;
     features = featuresIndexes.map(index => gsub.features[index]);
-    this.features[scriptTag] = features;
-    this.mapTagsToFeatures(features, scriptTag);
+    this.features[cacheKey] = features;
+    this.mapTagsToFeatures(features, cacheKey);
     return features;
 };
 
@@ -569,10 +595,11 @@ FeatureQuery.prototype.lookupFeature = function (query) {
 FeatureQuery.prototype.supports = function (query) {
     if (!query.script) return false;
     this.getScriptFeatures(query.script);
-    const supportedScript = Object.prototype.hasOwnProperty.call(this.features, query.script);
+    const cacheKey = this.getScriptCacheKey(query.script);
+    const supportedScript = Object.prototype.hasOwnProperty.call(this.features, cacheKey);
     if (!query.tag) return supportedScript;
     const supportedFeature = (
-        this.features[query.script].some(feature => feature.tag === query.tag)
+        this.features[cacheKey].some(feature => feature.tag === query.tag)
     );
     return supportedScript && supportedFeature;
 };
@@ -609,16 +636,17 @@ FeatureQuery.prototype.getFeatureLookups = function (feature) {
  */
 FeatureQuery.prototype.getFeature = function getFeature(query) {
     if (!this.font) return { FAIL: 'No font was found'};
-    if (!Object.prototype.hasOwnProperty.call(this.features, query.script)) {
+    const cacheKey = this.getScriptCacheKey(query.script);
+    if (!Object.prototype.hasOwnProperty.call(this.features, cacheKey)) {
         this.getScriptFeatures(query.script);
     }
-    const scriptFeatures = this.features[query.script];
+    const scriptFeatures = this.features[cacheKey];
     if (!scriptFeatures) return (
         { FAIL: `No feature for script ${query.script}`}
     );
     if (!scriptFeatures.tags[query.tag]) return null;
-    return this.features[query.script].tags[query.tag];
+    return scriptFeatures.tags[query.tag];
 };
 
 export default FeatureQuery;
-export { FeatureQuery, SubstitutionAction };
+export { FeatureQuery, SubstitutionAction, normalizeLanguageTag };

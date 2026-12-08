@@ -72,7 +72,13 @@ Position.prototype.getKerningValue = function(kerningLookups, leftIndex, rightIn
  */
 Position.prototype.getKerningTables = function(script, language) {
     if (this.font.tables.gpos) {
-        return this.getLookupTables(script, language, 'kern', 2);
+        const tables = this.getLookupTables(script, language, 'kern', 2);
+        if (tables.length === 0 && language && language !== 'dflt' && language !== 'DFLT') {
+            // ? the selected language system provides no kerning of its
+            // ? own, fall back to the default language system kerning
+            return this.getLookupTables(script, undefined, 'kern', 2);
+        }
+        return tables;
     }
 };
 

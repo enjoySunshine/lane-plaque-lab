@@ -13,6 +13,7 @@ import { VariationManager } from './variation.mjs';
 import HintingTrueType from './hintingtt.mjs';
 import Bidi from './bidi.mjs';
 import { applyPaintType } from './tables/cff.mjs';
+import { normalizeLanguageTag } from './features/featureQuery.mjs';
 
 function createDefaultNamesInfo(options) {
     return {
@@ -215,6 +216,7 @@ Font.prototype.charToGlyph = function(c) {
  */
 Font.prototype.updateFeatures = function (options) {
     // TODO: update all features options not only 'latn'.
+    options = options || {};
     return this.defaultRenderOptions.features.map(feature => {
         if (feature.script === 'latn') {
             return {
@@ -248,7 +250,19 @@ Font.prototype.stringToGlyphIndexes = function(s, options) {
         this.updateFeatures(options.features) :
         this.defaultRenderOptions.features;
 
-    bidi.applyFeatures(this, features);
+    // Localized forms (locl) are only applied when a language is
+    // selected, e.g. the catalan ela geminada (l·l) for 'CAT'.
+    const language = options && options.language;
+    if (normalizeLanguageTag(language)) {
+        features = features.map(feature => {
+            if (feature.script !== 'latn' || feature.tags.indexOf('locl') !== -1) {
+                return feature;
+            }
+            return { script: 'latn', tags: feature.tags.concat('locl') };
+        });
+    }
+
+    bidi.applyFeatures(this, features, language);
 
     return bidi.getTextGlyphs(s);
 };
